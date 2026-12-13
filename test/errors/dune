@@ -1,0 +1,19 @@
+(executable
+ (name pp)
+ (modules pp)
+ (libraries ppx_uopt ppxlib))
+
+(rule
+ (deps
+  run.sh
+  (:cases
+   (glob_files cases/*.ml)))
+ (action
+  (with-outputs-to
+   errors.output
+   (run sh %{dep:run.sh} %{exe:pp.exe} %{cases}))))
+
+(rule
+ (alias runtest)
+ (action
+  (diff errors.expected errors.output)))

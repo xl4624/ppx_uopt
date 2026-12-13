@@ -38,8 +38,33 @@ val opaque_default_payload_expr : loc:location -> core_type -> expression
     ["Float_u.nan"]). Used by NaN detection in float-kind sentinel overrides. *)
 val expr_is_qualified_ident : loc:location -> expression -> string list -> bool
 
+val expr_is_constant : loc:location -> expression -> bool
+
+(** [sentinel] if it is a literal, identifier or nullary constructor, else [sentinel_ref]
+    (read from [none]) so it isn't re-evaluated per call. *)
+val sentinel_operand
+  :  loc:location
+  -> sentinel:expression
+  -> sentinel_ref:expression
+  -> expression
+
+(** Float equality against [sentinel], except that a NaN sentinel matches any NaN.
+    Resolved statically when [sentinel] is one of [nan_paths] or a literal. *)
+val float_is_none
+  :  loc:location
+  -> is_nan:expression
+  -> equal:expression
+  -> nan_paths:string list
+  -> sentinel:expression
+  -> sentinel_ref:expression
+  -> expression
+  -> expression
+
 (** [@alloc a @ m = (heap @ global, stack @ local)] template attribute. *)
 val alloc_heap_stack_attr : loc:location -> attribute
+
+(** [@name] with an empty payload. *)
+val bare_attr : loc:location -> string -> attribute
 
 (** [@zero_alloc ignore] attribute. *)
 val zero_alloc_ignore_attr : loc:location -> attribute

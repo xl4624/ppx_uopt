@@ -34,7 +34,12 @@
   test_record_int8_char
   test_tuple_sentinel
   test_tuple_tagged
-  test_tuple_sexp)
+  test_tuple_sexp
+  test_computed_sentinel
+  test_contract_sentinel_override
+  test_record_char_omitted
+  test_sig_record
+  test_opaque_attr)
  (libraries unboxed test_helpers)
  (flags
   (:standard -w -32-34))

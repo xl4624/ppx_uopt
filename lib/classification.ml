@@ -49,22 +49,39 @@ let unsupported_tuple_component ~loc =
 
 (* Labeled components (e.g. [#(x:int# * y:float#)]) are rejected: nothing downstream has a
    name to address them by, so a label would be silently dropped. *)
-let unboxed_tuple_scalar_kinds ~loc (ct : core_type) =
+let unboxed_tuple_scalar_kinds (ct : core_type) =
   match Ppxlib_jane.Shim.Core_type_desc.of_parsetree ct.ptyp_desc with
   | Ptyp_unboxed_tuple components ->
     Some
       (List.map
          (fun (label, comp_ct) ->
-           if Option.is_some label then unsupported_tuple_component ~loc;
+           if Option.is_some label
+           then
+             Location.raise_errorf
+               ~loc:comp_ct.ptyp_loc
+               "ppx_uopt: labeled unboxed-tuple components are not supported; use an \
+                unboxed record to name the components.";
            match scalar_kind_of_core_type comp_ct with
            | Some kind -> kind
-           | None -> unsupported_tuple_component ~loc)
+           | None -> unsupported_tuple_component ~loc:comp_ct.ptyp_loc)
          components)
   | _ -> None
 ;;
 
-let classify_record_field ~loc (ld : label_declaration) =
+(* Classification is syntactic, so [String.t] would otherwise be taken for a contract. *)
+let opaque_attr =
+  Attribute.declare
+    "uopt.opaque"
+    Attribute.Context.label_declaration
+    Ast_pattern.(pstr nil)
+    ()
+;;
+
+let is_marked_opaque ld = Option.is_some (Attribute.get opaque_attr ld)
+
+let classify_record_field (ld : label_declaration) =
   match scalar_kind_of_core_type ld.pld_type with
+  | _ when is_marked_opaque ld -> Record_field_opaque ld.pld_type
   | Some kind -> Record_field_scalar kind
   | None ->
     (match immediate_kind_of_core_type ld.pld_type with
@@ -76,10 +93,10 @@ let classify_record_field ~loc (ld : label_declaration) =
           (match Ppxlib_jane.Shim.Core_type_desc.of_parsetree ld.pld_type.ptyp_desc with
            | Ptyp_unboxed_tuple _ ->
              Location.raise_errorf
-               ~loc
+               ~loc:ld.pld_loc
                "ppx_uopt: unboxed-record field '%s' has an unboxed-tuple type, which is \
                 not value-layout and so can't be used as an opaque placeholder field. \
-                Give it a name via its own [@@deriving unboxed_option] type and use it \
+                Give it a name via its own [@@@@deriving unboxed_option] type and use it \
                 as an M.t contract field instead."
                ld.pld_name.txt
            | _ -> Record_field_opaque ld.pld_type)))
@@ -95,7 +112,7 @@ let detect_type_info ~loc (td : type_declaration) =
          ~loc
          "ppx_uopt: abstract type with no manifest is not supported"
      | Some ct ->
-       (match unboxed_tuple_scalar_kinds ~loc ct with
+       (match unboxed_tuple_scalar_kinds ct with
         | Some kinds -> Payload (Unboxed_tuple kinds)
         | None ->
           (match scalar_kind_of_core_type ct, module_t_base ct with
@@ -115,12 +132,16 @@ let detect_type_info ~loc (td : type_declaration) =
 ;;
 
 let detect_sig_info ~loc (td : type_declaration) =
-  match td.ptype_manifest with
-  | Some ct ->
+  match Ppxlib_jane.Shim.Type_kind.of_parsetree td.ptype_kind, td.ptype_manifest with
+  | Ptype_record_unboxed_product labels, _ ->
+    (* Mark [@uopt.opaque] as used; signatures never classify fields. *)
+    List.iter (fun ld -> ignore (is_marked_opaque ld : bool)) labels;
+    `Payload
+  | _, Some ct ->
     (match module_t_base ct with
      | Some base -> `Alias base
      | None -> `Payload)
-  | None ->
+  | _, None ->
     (match Ppxlib_jane.Shim.Type_declaration.extract_jkind_annotation td with
      | Some _ -> `Payload
      | None ->

@@ -19,7 +19,8 @@ opam pin add ppx_uopt git+https://github.com/xl4624/ppx_uopt.git
 ```dune
 (library
  (name mylib)
- (preprocess (pps ppx_uopt)))
+ (libraries unboxed)
+ (preprocess (pps ppx_uopt ppx_jane)))
 ```
 
 ## Generated interface
@@ -39,12 +40,15 @@ module Option : sig
 
   module Optional_syntax : sig
     module Optional_syntax : sig
-      val is_none      : t -> bool  [@inline] [@zero_alloc]
-      val unsafe_value : t -> value [@inline] [@zero_alloc]
+      val is_none      : t -> bool
+      val unsafe_value : t -> value
     end
   end
 end
 ```
+
+Every function has `[@inline]` and `[@@zero_alloc]`, so calls are inlined and
+the compiler checks that none of them allocate.
 
 The nested `Optional_syntax.Optional_syntax` module wires this type up to Jane
 Street's [`[%optional]`](https://github.com/janestreet/ppx_optional) syntax
@@ -74,7 +78,7 @@ When no `none = ...` is given, the deriver uses an unboxed bool-tagged pair,
 
 ```ocaml
 type token = float# [@@deriving unboxed_option]
-(* Option.none   = #(false, 0.) *)
+(* Option.none   = #(false, nan) *)
 (* Option.some v = #(true, v)   *)
 ```
 
@@ -91,6 +95,10 @@ tag, no padding. You're reserving one specific value to mean "none":
 type token = int8# [@@deriving unboxed_option { none = #0s }]
 (* Option.none = #0s; Option.some is the identity *)
 ```
+
+The sentinel can be any expression, not just a literal. It's evaluated once, when
+`none` is defined. Keep in mind that `some` doesn't check its argument:
+`some #0s` above is `none`.
 
 ## Record examples
 
@@ -111,8 +119,8 @@ type packed_pair = #{ x : int8#; y : float# }
 ```
 
 Opaque fields (anything that isn't a recognised scalar, immediate, or contract
-type) are allowed too - omit them (payload-only) or list them (compared with
-`Stdlib.( = )`):
+type) are allowed too. Omit them to make them payload-only, or list them to have
+them compared with `Stdlib.( = )`:
 
 ```ocaml
 type record = #{ id : int; tag : string }
@@ -174,14 +182,49 @@ For types that don't derive `unboxed_option`, hand-roll a compatible module (see
 [test/test_contract_field.ml](./test/test_contract_field.ml) for a worked
 example with a custom float wrapper).
 
-## Aliases
-
-`type t = M.t [@@deriving unboxed_option]` re-exports `M.Option` under the new
-name. The alias path doesn't take a `none = ...` (delegation only).
+In a sentinel override, a contract field can only be written as
+`M.Option.none`, which means "this field is `M`'s none". It is checked with
+`M.Option.is_none`, so `M` has to use sentinel mode itself:
 
 ```ocaml
-type my_token = Some_module.t [@@deriving unboxed_option]
-(* My_token.Option.t = Some_module.Option.t, all functions delegate. *)
+type t = #{ inner : Inner.t; n : int }
+[@@deriving unboxed_option { none = #{ inner = Inner.Option.none; n = -1 } }]
+```
+
+Whether a field is a contract field is decided from its syntax alone: any `M.t`
+counts. For a type like `String.t` that has no `Option` module, mark the field
+`[@uopt.opaque]`:
+
+```ocaml
+type t = #{ name : String.t [@uopt.opaque]; n : int }
+[@@deriving unboxed_option]
+```
+
+## Aliases
+
+`type t = M.t [@@deriving unboxed_option]` generates an `Option` module that
+delegates to `M.Option`. Aliases don't take a `none = ...`.
+
+```ocaml
+type t = Some_module.t [@@deriving unboxed_option]
+(* Option.t = Some_module.Option.t, all functions delegate. *)
+```
+
+## Naming
+
+The generated module is always called `Option`, whatever the type is called. If
+you derive two types in the same module, the second `Option` shadows the first.
+Give each type its own module (`module Token = struct type t = ... end`).
+
+## Signatures
+
+Use the same attribute in the `.mli`. A signature only needs to know which
+representation is in use, but it still has to repeat the `none = ...`, because
+that's what selects sentinel mode:
+
+```ocaml
+type t = #{ x : int8#; y : int }
+[@@deriving unboxed_option { none = #{ x = #0s } }]
 ```
 
 See [test/](./test/) for more examples.

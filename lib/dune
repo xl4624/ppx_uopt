@@ -3,5 +3,6 @@
  (public_name ppx_uopt)
  (kind ppx_deriver)
  (libraries ppxlib ppxlib_jane)
+ (ppx_runtime_libraries stdlib_upstream_compatible stdlib_stable)
  (preprocess
   (pps ppxlib.metaquot)))

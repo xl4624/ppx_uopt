@@ -12,7 +12,7 @@ open Uopt_types
     placeholder. Named types that are non-value-layout under the hood (e.g. an alias for
     another unboxed record) can't be caught here, since the ppx runs before type-checking;
     such a field surfaces as a layout-mismatch error at the placeholder site instead. *)
-val classify_record_field : loc:location -> label_declaration -> record_field_kind
+val classify_record_field : label_declaration -> record_field_kind
 
 (** Classify the type declaration being derived: a scalar manifest, an unboxed-tuple
     manifest of scalars, or an unboxed record product. Raises for unsupported forms. *)

@@ -1,0 +1,82 @@
+=== abstract_no_manifest.ml
+File "abstract_no_manifest.ml", line 1, characters 0-34:
+1 | type t [@@deriving unboxed_option]
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Error: ppx_uopt: abstract type with no manifest is not supported
+=== and_group.ml
+File "and_group.ml", lines 1-2, characters 0-41:
+1 | type a = float#
+2 | and b = int8# [@@deriving unboxed_option]
+Error: ppx_uopt: only single type declarations are supported
+=== none_on_alias.ml
+File "none_on_alias.ml", line 1, characters 0-55:
+1 | type t = M.t [@@deriving unboxed_option { none = #0s }]
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Error: ppx_uopt: 'none' is not supported on type aliases; the alias delegates to the base module's [Option] entirely.
+=== record_contract_override_value.ml
+File "record_contract_override_value.ml", line 5, characters 47-50:
+5 | [@@deriving unboxed_option { none = #{ inner = #5s; n = -1 } }]
+                                                   ^^^
+Error: ppx_uopt: contract field 'inner' can only be overridden as 'Inner.Option.none' (it is matched with Inner.Option.is_none); omit it to make it payload-only.
+=== record_override_duplicate.ml
+File "record_override_duplicate.ml", line 5, characters 48-49:
+5 | [@@deriving unboxed_option { none = #{ x = #0s; x = #1s } }]
+                                                    ^
+Error: ppx_uopt: duplicate none override for unboxed-record field 'x'
+=== record_override_not_literal.ml
+File "record_override_not_literal.ml", line 1, characters 60-63:
+1 | type t = #{ x : int8# } [@@deriving unboxed_option { none = #0s }]
+                                                                ^^^
+Error: ppx_uopt: unboxed-record none sentinel must be an unboxed record literal, e.g. #{ x = #0s }
+=== record_override_qualified_field.ml
+File "record_override_qualified_field.ml", line 1, characters 63-66:
+1 | type t = #{ x : int8# } [@@deriving unboxed_option { none = #{ M.x = #0s } }]
+                                                                   ^^^
+Error: ppx_uopt: expected an unqualified field name
+=== record_override_unknown_field.ml
+File "record_override_unknown_field.ml", line 1, characters 72-73:
+1 | type t = #{ x : int8# } [@@deriving unboxed_option { none = #{ x = #0s; z = 1 } }]
+                                                                            ^
+Error: ppx_uopt: field 'z' from none override not found in type
+=== record_override_with.ml
+File "record_override_with.ml", line 3, characters 60-82:
+3 | type t = #{ x : int8# } [@@deriving unboxed_option { none = #{ base with x = #1s } }]
+                                                                ^^^^^^^^^^^^^^^^^^^^^^
+Error: ppx_uopt: unboxed-record none sentinel does not support `with`
+=== record_tuple_field.ml
+File "record_tuple_field.ml", line 3, characters 5-25:
+3 |    ; p : #(int# * float#)
+         ^^^^^^^^^^^^^^^^^^^^
+Error: ppx_uopt: unboxed-record field 'p' has an unboxed-tuple type, which is not value-layout and so can't be used as an opaque placeholder field. Give it a name via its own [@@deriving unboxed_option] type and use it as an M.t contract field instead.
+=== tuple_arity_mismatch.ml
+File "tuple_arity_mismatch.ml", line 1, characters 63-79:
+1 | type t = #(int8# * int32#) [@@deriving unboxed_option { none = #(#0s, #0l, #0L) }]
+                                                                   ^^^^^^^^^^^^^^^^
+Error: ppx_uopt: none sentinel has 3 component(s), expected 2 to match the tuple payload type
+=== tuple_bad_component.ml
+File "tuple_bad_component.ml", line 1, characters 19-22:
+1 | type t = #(int8# * int) [@@deriving unboxed_option]
+                       ^^^
+Error: ppx_uopt: unboxed-tuple components must all be recognised unboxed scalars (float#, float32#, int32#, int64#/bits64, nativeint#, int8#, int16#, int#, char#); for a mix of scalar, immediate, or contract components, use an unboxed record instead.
+=== tuple_labeled_component.ml
+File "tuple_labeled_component.ml", line 1, characters 13-18:
+1 | type t = #(x:int8# * y:float#) [@@deriving unboxed_option]
+                 ^^^^^
+Error: ppx_uopt: labeled unboxed-tuple components are not supported; use an unboxed record to name the components.
+=== tuple_override_not_literal.ml
+File "tuple_override_not_literal.ml", line 3, characters 63-64:
+3 | type t = #(int8# * int32#) [@@deriving unboxed_option { none = s }]
+                                                                   ^
+Error: ppx_uopt: unboxed-tuple none sentinel must be an unboxed tuple literal, e.g. #(#0s, #0l)
+=== unsupported_type.ml
+File "unsupported_type.ml", line 1, characters 0-43:
+1 | type t = string [@@deriving unboxed_option]
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+Error: ppx_uopt: unsupported type. Supported types are unboxed scalars (float#, float32#, int32#, int64#/bits64, nativeint#, int8#, int16#, int#, char#), unboxed tuples of scalars, unboxed records, and module-qualified aliases of the form M.t.
+=== variant.ml
+File "variant.ml", lines 1-4, characters 0-27:
+1 | type t =
+2 |   | A
+3 |   | B
+4 | [@@deriving unboxed_option]
+Error: ppx_uopt: only unboxed record products and unboxed scalar types are supported

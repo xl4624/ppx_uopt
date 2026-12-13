@@ -3,24 +3,21 @@
 open Ppxlib
 open Uopt_types
 
-(** Synthesized tuple sentinel for [Option.none] in sentinel mode. [none_override] must be
-    [Some] of an unboxed-tuple literal with exactly [List.length kinds] unlabeled
-    components (guaranteed by the caller: sentinel mode only fires when an override is
-    present). Raises for a missing override, a labeled component, a mismatched arity, or a
-    non-tuple-literal expression. *)
+(** Synthesized tuple sentinel for [Option.none] in sentinel mode. [sentinel] must be an
+    unboxed-tuple literal with exactly [List.length kinds] unlabeled components. Raises
+    for a labeled component, a mismatched arity, or a non-tuple-literal expression. *)
 val gen_unboxed_tuple_none
   :  loc:location
   -> scalar_kind list
-  -> none_override:expression option
+  -> sentinel:expression
   -> expression
 
 (** [is_none] predicate for a sentinel-backed unboxed tuple: destructures positionally and
-    conjoins a per-component check against [none_override] - see
-    {!Scalar_gen.is_none_body}. *)
+    conjoins a per-component check against [sentinel] - see {!Scalar_gen.is_none_body}. *)
 val gen_unboxed_tuple_is_none
   :  loc:location
   -> scalar_kind list
-  -> none_override:expression option
+  -> sentinel:expression
   -> expression
   -> expression
 

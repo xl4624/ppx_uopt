@@ -6,13 +6,10 @@ open Ppxlib
     contract field's [Option.none]. *)
 val contract_payload_name : string -> string
 
-(** Default never-observed value for an immediate field omitted from a sentinel override. *)
-val immediate_default_expr : loc:location -> Uopt_types.immediate_kind -> expression
+(** Never-observed placeholder for a field no sentinel constrains. *)
+val default_payload_for_field : loc:location -> label_declaration -> expression
 
-(** Build the synthesized record sentinel used for [Option.none]. Omitted fields fall back
-    to a per-kind default (scalar sentinel, contract's own [Option.none] payload,
-    immediate literal, or [Obj.magic 0] for opaque) and are payload-only - [is_none] does
-    not inspect them. *)
+(** The record used for [Option.none]; omitted fields get {!default_payload_for_field}. *)
 val gen_unboxed_record_none
   :  loc:location
   -> label_declaration list

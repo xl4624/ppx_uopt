@@ -3,31 +3,20 @@
 open Ppxlib
 open Uopt_types
 
-(** User-facing name for a supported scalar kind, used in diagnostics. *)
-val kind_name : scalar_kind -> string
-
-(** Built-in sentinel for [kind], if one exists: NaN for floats, the minimum representable
-    value for integers, [None] for [char#]. *)
-val default_none_expr : loc:location -> scalar_kind -> expression option
-
-(** Sentinel expression for [none]: [none_override] normalized to the unboxed literal form
-    if present, else the built-in default. Raises when [kind] has neither. *)
-val none_expr
-  :  loc:location
-  -> kind:scalar_kind
-  -> none_override:expression option
-  -> expression
+(** Normalize a sentinel literal for [kind], e.g. [12s] to [#12s]. *)
+val none_expr : loc:location -> kind:scalar_kind -> expression -> expression
 
 (** Default payload for the tagged representation - fills the [#(false, payload)] slot;
     need not be a reserved sentinel. *)
 val default_payload_expr : loc:location -> scalar_kind -> expression
 
-(** [is_none] predicate for a scalar expression: a typed equality against {!none_expr}'s
-    sentinel (or [is_nan], when the sentinel is syntactically NaN). *)
+(** Typed equality against [sentinel]; see {!Ast_helpers.sentinel_operand} for
+    [sentinel_ref]. *)
 val is_none_body
   :  loc:location
   -> kind:scalar_kind
-  -> none_override:expression option
+  -> sentinel:expression
+  -> sentinel_ref:expression
   -> expression
   -> expression
 

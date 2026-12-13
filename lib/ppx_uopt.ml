@@ -130,17 +130,17 @@ let repr_kind_of_options ~none_override =
 
 let gen_sig_items ~loc ~type_name ~t_typ =
   let sexp_typ = [%type: Sexplib0.Sexp.t] in
-  let mk_val name ty =
-    psig_value
-      ~loc
-      (value_description ~loc ~name:(Located.mk ~loc name) ~type_:ty ~prim:[])
+  let mk_val ?(zero_alloc = true) name ty =
+    let vd = value_description ~loc ~name:(Located.mk ~loc name) ~type_:ty ~prim:[] in
+    let pval_attributes = if zero_alloc then [ bare_attr ~loc "zero_alloc" ] else [] in
+    psig_value ~loc { vd with pval_attributes }
   in
   let sexp_of name arg_type =
     templated_heap_stack_sig_value ~loc ~name ~arg_type ~result_type:sexp_typ
   in
   [ abstract_sig_type ~loc "value" (ptyp_constr ~loc (Located.lident ~loc type_name) [])
   ; abstract_sig_type ~loc "t" t_typ
-  ; mk_val "none" t_typ
+  ; mk_val ~zero_alloc:false "none" t_typ
   ; mk_val "some" [%type: value -> [%t t_typ]]
   ; mk_val "is_none" [%type: [%t t_typ] -> bool]
   ; mk_val "is_some" [%type: [%t t_typ] -> bool]
@@ -162,15 +162,6 @@ let gen_sig_items ~loc ~type_name ~t_typ =
   ]
 ;;
 
-let default_payload_for_field ~loc (ld : label_declaration) =
-  match classify_record_field ~loc ld with
-  | Record_field_scalar kind -> Scalar_gen.default_payload_expr ~loc kind
-  | Record_field_contract _ ->
-    evar ~loc (Record_gen.contract_payload_name ld.pld_name.txt)
-  | Record_field_immediate imm -> Record_gen.immediate_default_expr ~loc imm
-  | Record_field_opaque field_type -> opaque_default_payload_expr ~loc field_type
-;;
-
 let default_payload_expr ~loc = function
   | Scalar kind -> Scalar_gen.default_payload_expr ~loc kind
   | Unboxed_tuple kinds ->
@@ -181,26 +172,32 @@ let default_payload_expr ~loc = function
     let fields =
       List.map
         (fun (ld : label_declaration) ->
-          Located.lident ~loc ld.pld_name.txt, default_payload_for_field ~loc ld)
+          ( Located.lident ~loc ld.pld_name.txt
+          , Record_gen.default_payload_for_field ~loc ld ))
         labels
     in
     pexp_record_unboxed_product ~loc fields None
 ;;
 
-let sentinel_none_expr ~loc ~type_info ~none_override =
+let sentinel_none_expr ~loc ~type_info ~sentinel =
   match type_info with
-  | Scalar kind -> Scalar_gen.none_expr ~loc ~kind ~none_override
-  | Unboxed_tuple kinds -> Tuple_gen.gen_unboxed_tuple_none ~loc kinds ~none_override
-  | Unboxed_record labels -> Record_gen.gen_unboxed_record_none ~loc labels ~none_override
+  | Scalar kind -> Scalar_gen.none_expr ~loc ~kind sentinel
+  | Unboxed_tuple kinds -> Tuple_gen.gen_unboxed_tuple_none ~loc kinds ~sentinel
+  | Unboxed_record labels ->
+    Record_gen.gen_unboxed_record_none ~loc labels ~none_override:(Some sentinel)
 ;;
 
-let sentinel_is_none_body ~loc ~type_info ~none_override t_expr =
+let sentinel_is_none_body ~loc ~type_info ~sentinel t_expr =
   match type_info with
-  | Scalar kind -> Scalar_gen.is_none_body ~loc ~kind ~none_override t_expr
-  | Unboxed_tuple kinds ->
-    Tuple_gen.gen_unboxed_tuple_is_none ~loc kinds ~none_override t_expr
+  | Scalar kind ->
+    Scalar_gen.is_none_body ~loc ~kind ~sentinel ~sentinel_ref:(evar ~loc "none") t_expr
+  | Unboxed_tuple kinds -> Tuple_gen.gen_unboxed_tuple_is_none ~loc kinds ~sentinel t_expr
   | Unboxed_record labels ->
-    Record_gen.gen_unboxed_record_is_none_sentinel ~loc labels ~none_override t_expr
+    Record_gen.gen_unboxed_record_is_none_sentinel
+      ~loc
+      labels
+      ~none_override:(Some sentinel)
+      t_expr
 ;;
 
 let helper_items ~loc info =
@@ -211,7 +208,7 @@ let helper_items ~loc info =
     | Unboxed_record labels ->
       labels
       |> List.filter_map (fun ld ->
-        match classify_record_field ~loc ld with
+        match classify_record_field ld with
         | Record_field_scalar kind -> Some kind
         | Record_field_contract _ | Record_field_immediate _ | Record_field_opaque _ ->
           None)
@@ -238,7 +235,7 @@ let contract_items ~loc ~repr_kind = function
 ;;
 
 let sexp_of_field ~loc ld field_access =
-  match classify_record_field ~loc ld with
+  match classify_record_field ld with
   | Record_field_scalar kind -> Scalar_gen.sexp_of_value_expr ~loc kind field_access
   | Record_field_contract base ->
     let sexp_of_value =
@@ -304,21 +301,20 @@ let gen_str_option ~loc ~type_name ~type_info ~none_override =
   in
   let raise_match = raise_match ~loc ~type_name in
   let b =
-    match repr_kind with
-    | Sentinel_repr ->
+    match none_override with
+    | Some sentinel ->
       { t_manifest = [%type: value]
-      ; none = sentinel_none_expr ~loc ~type_info ~none_override
+      ; none = sentinel_none_expr ~loc ~type_info ~sentinel
       ; some = [%expr fun v -> v]
       ; is_none =
           [%expr
-            fun t ->
-              [%e sentinel_is_none_body ~loc ~type_info ~none_override (evar ~loc "t")]]
-      ; is_some = [%expr fun t -> not (is_none t)]
+            fun t -> [%e sentinel_is_none_body ~loc ~type_info ~sentinel (evar ~loc "t")]]
+      ; is_some = [%expr fun t -> Stdlib.not (is_none t)]
       ; value = [%expr fun t ~default -> if is_none t then default else t]
       ; value_exn = [%expr fun t -> if is_none t then [%e raise_match] else t]
       ; unsafe_value = [%expr fun t -> t]
       }
-    | Tagged_repr ->
+    | None ->
       { t_manifest = tagged_option_type ~loc
       ; none = [%expr #(false, [%e default_payload_expr ~loc type_info])]
       ; some = [%expr fun v -> #(true, v)]
@@ -326,7 +322,7 @@ let gen_str_option ~loc ~type_name ~type_info ~none_override =
           [%expr
             fun t ->
               match t with
-              | #(is_some, _) -> not is_some]
+              | #(is_some, _) -> Stdlib.not is_some]
       ; is_some =
           [%expr
             fun t ->

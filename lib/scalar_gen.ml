@@ -3,36 +3,7 @@ open Ast_builder.Default
 open Uopt_types
 open Ast_helpers
 
-let kind_name = function
-  | Float_u_scalar -> "float#"
-  | Float32_u_scalar -> "float32#"
-  | Int32_u_scalar -> "int32#"
-  | Int64_u_scalar -> "int64#"
-  | Nativeint_u_scalar -> "nativeint#"
-  | Int8_u_scalar -> "int8#"
-  | Int16_u_scalar -> "int16#"
-  | Int_u_scalar -> "int#"
-  | Char_u_scalar -> "char#"
-;;
-
-(* The small-int unboxed scalars expose [min_int] as a nullary function, not a value. *)
-let stdlib_stable_min_int ~loc mod_name =
-  eapply ~loc (evar ~loc ("Stdlib_stable." ^ mod_name ^ ".min_int")) [ [%expr ()] ]
-;;
-
-let default_none_expr ~loc = function
-  | Float_u_scalar -> Some (evar ~loc "Float_u.nan")
-  | Float32_u_scalar -> Some (evar ~loc "Float32_u.nan")
-  | Int32_u_scalar -> Some (evar ~loc "Int32_u.min_value")
-  | Int64_u_scalar -> Some (evar ~loc "Int64_u.min_value")
-  | Nativeint_u_scalar -> Some (evar ~loc "Nativeint_u.min_value")
-  | Int8_u_scalar -> Some (stdlib_stable_min_int ~loc "Int8_u")
-  | Int16_u_scalar -> Some (stdlib_stable_min_int ~loc "Int16_u")
-  | Int_u_scalar -> Some (stdlib_stable_min_int ~loc "Int_u")
-  | Char_u_scalar -> None
-;;
-
-let none_override_expr ~loc kind expr =
+let none_override_expr ~loc ~kind expr =
   let expr = to_unboxed_constant_expr ~loc expr in
   match kind with
   | Int_u_scalar ->
@@ -46,23 +17,14 @@ let none_override_expr ~loc kind expr =
   | _ -> expr
 ;;
 
-let none_expr ~loc ~kind ~none_override =
-  match none_override with
-  | Some expr -> none_override_expr ~loc kind expr
-  | None ->
-    (match default_none_expr ~loc kind with
-     | Some expr -> expr
-     | None ->
-       Location.raise_errorf
-         ~loc
-         "ppx_uopt: %s requires a none sentinel, e.g. [@@deriving unboxed_option { none \
-          = ... }]"
-         (kind_name kind))
-;;
+let none_expr = none_override_expr
 
 let default_payload_expr ~loc = function
-  | Float_u_scalar -> evar ~loc "Float_u.nan"
-  | Float32_u_scalar -> evar ~loc "Float32_u.nan"
+  | Float_u_scalar -> [%expr Stdlib_upstream_compatible.Float_u.of_float Stdlib.nan]
+  | Float32_u_scalar ->
+    [%expr
+      Stdlib_stable.Float32_u.of_float
+        (Stdlib_upstream_compatible.Float_u.of_float Stdlib.nan)]
   | Int32_u_scalar -> to_unboxed_constant_expr ~loc [%expr 0l]
   | Int64_u_scalar -> to_unboxed_constant_expr ~loc [%expr 0L]
   | Nativeint_u_scalar -> to_unboxed_constant_expr ~loc [%expr 0n]
@@ -73,33 +35,45 @@ let default_payload_expr ~loc = function
 ;;
 
 let equal_fn ~loc = function
-  | Float_u_scalar -> evar ~loc "Float_u.equal"
-  | Float32_u_scalar -> evar ~loc "Float32_u.equal"
-  | Int32_u_scalar -> evar ~loc "Int32_u.equal"
-  | Int64_u_scalar -> evar ~loc "Int64_u.equal"
-  | Nativeint_u_scalar -> evar ~loc "Nativeint_u.equal"
+  | Float_u_scalar -> [%expr Stdlib_upstream_compatible.Float_u.equal]
+  | Float32_u_scalar -> [%expr Stdlib_stable.Float32_u.equal]
+  | Int32_u_scalar -> [%expr Stdlib_upstream_compatible.Int32_u.equal]
+  | Int64_u_scalar -> [%expr Stdlib_upstream_compatible.Int64_u.equal]
+  | Nativeint_u_scalar -> [%expr Stdlib_upstream_compatible.Nativeint_u.equal]
   | Int8_u_scalar -> evar ~loc "_uopt_equal_int8"
   | Int16_u_scalar -> evar ~loc "_uopt_equal_int16"
   | Int_u_scalar -> evar ~loc "_uopt_equal_int"
   | Char_u_scalar -> evar ~loc "_uopt_equal_char"
 ;;
 
-(* Float kinds get NaN-detection: an override that's syntactically [Float_u.nan] /
-   [Float32_u.nan] (or [Stdlib.]-prefixed) generates [<Mod>.is_nan t] instead of
-   [<Mod>.equal t nan], which is always [false] by IEEE 754. *)
-let nan_detection ~loc = function
-  | Float_u_scalar ->
-    Some (evar ~loc "Float_u.is_nan", [ "Float_u.nan"; "Stdlib.Float_u.nan" ])
-  | Float32_u_scalar ->
-    Some (evar ~loc "Float32_u.is_nan", [ "Float32_u.nan"; "Stdlib.Float32_u.nan" ])
+let nan_paths = function
+  | Float_u_scalar -> Some [ "Float_u.nan"; "Stdlib.Float_u.nan" ]
+  | Float32_u_scalar -> Some [ "Float32_u.nan"; "Stdlib.Float32_u.nan" ]
   | _ -> None
 ;;
 
-let is_none_body ~loc ~kind ~none_override t_expr =
-  match none_override, nan_detection ~loc kind with
-  | Some override, Some (is_nan, paths) when expr_is_qualified_ident ~loc override paths
-    -> eapply ~loc is_nan [ t_expr ]
-  | _ -> eapply ~loc (equal_fn ~loc kind) [ t_expr; none_expr ~loc ~kind ~none_override ]
+let is_nan_fn ~loc = function
+  | Float32_u_scalar -> [%expr Stdlib_stable.Float32_u.is_nan]
+  | _ -> [%expr Stdlib_upstream_compatible.Float_u.is_nan]
+;;
+
+let is_none_body ~loc ~kind ~sentinel ~sentinel_ref t_expr =
+  let sentinel = none_override_expr ~loc ~kind sentinel in
+  match nan_paths kind with
+  | Some nan_paths ->
+    float_is_none
+      ~loc
+      ~is_nan:(is_nan_fn ~loc kind)
+      ~equal:(equal_fn ~loc kind)
+      ~nan_paths
+      ~sentinel
+      ~sentinel_ref
+      t_expr
+  | None ->
+    eapply
+      ~loc
+      (equal_fn ~loc kind)
+      [ t_expr; sentinel_operand ~loc ~sentinel ~sentinel_ref ]
 ;;
 
 let sexp_of_value_expr ~loc kind value_expr =

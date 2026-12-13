@@ -21,12 +21,15 @@ module Option : sig
 
   module Optional_syntax : sig
     module Optional_syntax : sig
-      val is_none      : t -> bool  [@inline] [@zero_alloc]
-      val unsafe_value : t -> value [@inline] [@zero_alloc]
+      val is_none      : t -> bool
+      val unsafe_value : t -> value
     end
   end
 end
 ]}
+
+Every function has [\[@inline\]] and [\[@@zero_alloc\]], so calls are inlined and the
+compiler checks that none of them allocate.
 
 {1 Supported types}
 
@@ -53,9 +56,9 @@ Unboxed records whose fields are any combination of:
 
 - Supported unboxed scalars (above).
 - Module-qualified contract fields of the form [M.t] (see {!section-contracts}).
-- Immediates ([int], [bool], [char]). Sentinel-mode [is_none] uses the
-  type-specialised [Stdlib.Int.equal]/[Stdlib.Bool.equal]/[Stdlib.Char.equal] and
-  the predicate is statically [\@\@zero_alloc].
+- Immediates ([int], [bool], [char], [float]). Sentinel-mode [is_none] uses the
+  type-specialised [Stdlib.Int.equal], [Stdlib.Bool.equal], [Stdlib.Char.equal] or
+  [Stdlib.Float.equal], so the predicate is statically [\@\@zero_alloc].
 - Any other value-layout field type. In tagged mode the deriver materialises a
   placeholder via [(Stdlib.Obj.magic 0 : <field_type>)] for the never-observed
   [Option.none] payload. In sentinel mode an opaque field may appear in the
@@ -68,6 +71,10 @@ Unboxed records whose fields are any combination of:
   placeholder can't type-check for it. Give it a name via its own
   [\@\@deriving unboxed_option] type and use it as an [M.t] contract field.
 
+Contract fields are recognised by syntax alone, so any [M.t] field is assumed to
+have an [M.Option]. Mark a field [\[@uopt.opaque\]] to treat it as opaque
+instead, e.g. [name : String.t \[@uopt.opaque\]].
+
 {1 Representations}
 
 {2 Tagged (default)}
@@ -77,7 +84,7 @@ When no [none = ...] override is given:
 {[
 type token = float# [@@deriving unboxed_option]
 (* Option.t    = #(bool * float#) *)
-(* Option.none = #(false, 0.)     *)
+(* Option.none = #(false, nan)    *)
 (* Option.some v = #(true, v)     *)
 ]}
 
@@ -108,10 +115,14 @@ type token = int8# [@@deriving unboxed_option { none = #0s }]
 (* Option.some is the identity *)
 ]}
 
-[is_none] is a typed equality against the sentinel. NaN sentinels are recognised
-syntactically ([Float_u.nan], [Float32_u.nan], [Float.nan], and [Stdlib.]-prefixed
-variants) and generate an [is_nan]-based [is_none] since IEEE 754 makes NaN unequal
-to itself.
+[is_none] is a typed equality against the sentinel. The sentinel can be any
+expression; it is evaluated once, when [none] is defined. [some] does not check its
+argument, so [some #0s] above is [none].
+
+Float sentinels use IEEE equality, except that a NaN sentinel matches any NaN (IEEE
+makes NaN unequal to itself). That holds whether the NaN is written as [Float_u.nan]
+or computed. IEEE equality also treats [-0.] and [0.] as the same value, so if one of
+them is the sentinel, the other is [none] too.
 
 {1 Unboxed record examples}
 
@@ -167,10 +178,17 @@ M.Option.none         : M.Option.t
 M.Option.unsafe_value : M.Option.t -> M.t
 ]}
 
-In sentinel-backed record mode, generated [is_none] checks also require:
+A contract field is payload-only unless it's listed in a sentinel override. It
+can only be listed as [M.Option.none]. It is then checked with [M.Option.is_none],
+which needs:
 
 {[
 M.Option.is_none : M.t -> bool
+]}
+
+{[
+type t = #{ inner : Inner.t; n : int }
+[@@deriving unboxed_option { none = #{ inner = Inner.Option.none; n = -1 } }]
 ]}
 
 Example:
@@ -200,3 +218,13 @@ type record = #{ x : Foo.t } [@@deriving unboxed_option]
   discriminator.
 
 [Option.value_exn] raises [Invalid_argument] on [none].
+
+{1 Signatures and naming}
+
+Put the same attribute, including any [none = ...], on the declaration in the
+[.mli]. The signature only depends on which representation is in use, but the
+override is what selects sentinel mode.
+
+The generated module is always called [Option]. Deriving two types in the same
+structure makes the second [Option] shadow the first, so give each type its own
+module.

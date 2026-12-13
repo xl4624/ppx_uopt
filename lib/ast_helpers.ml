@@ -95,3 +95,28 @@ let expr_is_qualified_ident ~loc expr paths =
     List.mem (String.concat "." (Longident.flatten_exn txt)) paths
   | _ -> false
 ;;
+
+let expr_is_constant ~loc expr =
+  match Ppxlib_jane.Shim.Expression_desc.of_parsetree expr.pexp_desc ~loc with
+  | Pexp_constant _ -> true
+  | _ -> false
+;;
+
+let sentinel_operand ~loc ~sentinel ~sentinel_ref =
+  match Ppxlib_jane.Shim.Expression_desc.of_parsetree sentinel.pexp_desc ~loc with
+  | Pexp_constant _ | Pexp_ident _ | Pexp_construct (_, None) -> sentinel
+  | _ -> sentinel_ref
+;;
+
+let float_is_none ~loc ~is_nan ~equal ~nan_paths ~sentinel ~sentinel_ref t_expr =
+  if expr_is_qualified_ident ~loc sentinel nan_paths
+  then eapply ~loc is_nan [ t_expr ]
+  else if expr_is_constant ~loc sentinel
+  then eapply ~loc equal [ t_expr; sentinel ]
+  else (
+    let s = sentinel_operand ~loc ~sentinel ~sentinel_ref in
+    [%expr
+      if [%e eapply ~loc is_nan [ s ]]
+      then [%e eapply ~loc is_nan [ t_expr ]]
+      else [%e eapply ~loc equal [ t_expr; s ]]])
+;;
